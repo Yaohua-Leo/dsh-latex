@@ -224,6 +224,7 @@ layer, for example:
 | `renderTimeoutMs` | `30000` | Hard timeout for one page render. |
 | `lookMaxPixels` | `4000000` | Skip the pixel diff above this image size. |
 | `lookCacheKeep` | `2` | Build hashes of rendered pages to keep (2 preserves “diff vs previous build”). |
+| `pdfTextLimitUnit` | `codePoint` | Count Unicode code points in PDF selections, questions, annotations and tool summaries. Use `utf16` for the previous code-unit limits. Both modes preserve complete pairs and discard lone surrogates. |
 | `annotationsMaxItems` | `200` | Maximum annotations per project. |
 | `annotationsMaxBytes` | `262144` | Maximum on-disk JSON size for one project’s annotations. |
 | `annotationImageMaxBytes` | `5242880` | Maximum PNG/JPEG/WebP bytes for one screenshot annotation. |
@@ -309,8 +310,10 @@ published previews.
   `GET /synctex`, `POST /synctex-inverse`, `POST /ask` (send a PDF selection
   into a session), `POST /ask-image` (send a cropped screenshot),
   `GET /annotation-image`, and `GET/POST/PATCH/DELETE /annotations` (DELETE also
-  accepts `?id=`). Everything except `health` uses the Harness connection
-  admission; the PDF route serves only a registered project's published preview.
+  accepts `?id=`). On DSH 0.3+, the WebServer authenticates requests before
+  dispatch. Project routes use the admitted owner peer. On DSH 0.2, the plugin
+  calls `connection.admit` for every route except `GET /latex/health`.
+  The PDF route serves only a registered project's published preview.
   `POST /file` is not a general filesystem API.
 
 ## Capabilities

@@ -16,6 +16,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { isInside } from './util.js';
+import { truncateText } from './text.js';
 
 const PROBE_TTL_MS = 60_000;
 const MAX_CAPTURE_BYTES = 16 * 1024 * 1024;
@@ -615,7 +616,7 @@ export async function locateQuote(tools, pdfPath, quote, options = {}) {
   }
   return {
     ok: false,
-    message: `Text not found in the first ${pages.length} page(s): ${needle.slice(0, 80)}`,
+    message: `Text not found in the first ${pages.length} page(s): ${truncateText(needle, 80)}`,
     checked: pages.length,
   };
 }

@@ -11,6 +11,7 @@ import { watch } from 'node:fs';
 import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { publicConfig } from './config.js';
+import { prefixEnd, stripLoneSurrogates, truncateText } from './text.js';
 import { projectIdOf } from './util.js';
 import { AnnotationStore, annotationImageDir, annotationImagePath } from './annotations.js';
 import { composeSideBySide, decodePng, diffPngs, encodePng } from './png.js';
@@ -1150,7 +1151,7 @@ export class LatexService {
         return {
           ok: false,
           code: 'TEXT_NOT_FOUND',
-          message: located.message ?? `Text was not found in this PDF: ${quote.slice(0, 80)}`,
+          message: located.message ?? `Text was not found in this PDF: ${truncateText(quote, 80)}`,
           capability,
         };
       } else {
@@ -1794,6 +1795,7 @@ export class LatexService {
         if (tesseract.path) {
           return await withTemporaryImage(buffer, extension, (file) =>
             ocrImage(file, {
+              config: this.config,
               tesseract: tesseract.path,
               languages: this.config.ocrLanguages,
               timeoutMs: this.config.ocrTimeoutMs,
@@ -1863,7 +1865,8 @@ export class LatexService {
         'BAD_IMAGE',
       );
     }
-    const question = String(input.question ?? '').trim().slice(0, 4000);
+    const unit = this.config.pdfTextLimitUnit;
+    const question = truncateText(String(input.question ?? '').trim(), 4000, unit);
     const page = Math.max(1, Math.round(Number(input.page) || 1));
     let ocr = '';
     if (this.config.ocrEnabled !== 'off' && this.config.ocrEngine !== 'off') {
@@ -1884,9 +1887,9 @@ export class LatexService {
     if (ocr) {
       lines.push('');
       lines.push('OCR 文本（可能不准确，仅作线索）：');
-      lines.push(ocr.slice(0, 3000));
+      lines.push(truncateText(ocr, 3000, unit));
     }
-    const text = lines.join('\n');
+    const text = stripLoneSurrogates(lines.join('\n'));
     const controller = this.ctx.get('sessionController');
     if (!controller || typeof controller.prompt !== 'function') {
       throw serviceError(
@@ -1934,7 +1937,7 @@ export class LatexService {
       clearTimeout(timer);
       signal?.removeEventListener?.('abort', onAbort);
     }
-    return { ok: true, requestId, sessionId, page, ocr: ocr ? ocr.slice(0, 2000) : undefined };
+    return { ok: true, requestId, sessionId, page, ocr: ocr ? truncateText(ocr, 2000, unit) : undefined };
   }
 
 
@@ -2291,7 +2294,7 @@ export class LatexService {
       image = await this.#saveAnnotationImage(project, decoded);
       if (this.config.ocrEnabled !== 'off') {
         const ocr = await this.#ocrForImage(project, image).catch(() => undefined);
-        if (ocr?.ok && ocr.text) ocrText = ocr.text;
+        if (ocr?.ok && ocr.text) ocrText = truncateText(ocr.text, 4000, this.config.pdfTextLimitUnit);
       }
     }
     return this.annotations.create(project, { ...input, image, ocrText });
@@ -2321,10 +2324,13 @@ export class LatexService {
     if (!/^[A-Za-z0-9_.:-]{1,200}$/.test(sessionId)) {
       throw serviceError(400, 'sessionId is invalid', 'BAD_SESSION');
     }
-    const quote = String(input.quote ?? '').replace(/\r\n?/g, '\n').trim();
+    const unit = this.config.pdfTextLimitUnit;
+    const quote = stripLoneSurrogates(String(input.quote ?? '')).replace(/\r\n?/g, '\n').trim();
     if (quote === '') throw serviceError(400, 'quote is required', 'BAD_QUOTE');
-    if (quote.length > 4000) throw serviceError(400, 'quote is too long (max 4000 characters)', 'BAD_QUOTE');
-    const question = String(input.question ?? '').trim().slice(0, 4000);
+    if (prefixEnd(quote, 4000, unit) < quote.length) {
+      throw serviceError(400, 'quote is too long (max 4000 characters)', 'BAD_QUOTE');
+    }
+    const question = truncateText(String(input.question ?? '').trim(), 4000, unit);
     let page = Math.max(1, Math.round(Number(input.page) || 1));
     let source = input.source;
     // Prefer the PDF's own text boxes over the browser's approximate point:
@@ -2387,7 +2393,7 @@ export class LatexService {
     lines.push(quote.split('\n').map((line) => `> ${line}`).join('\n'));
     lines.push('');
     lines.push(question || '请解释这段内容，说明它在全文里的作用，并指出需要改动的源文件位置。');
-    const text = lines.join('\n');
+    const text = stripLoneSurrogates(lines.join('\n'));
     const requestId = randomUUID();
     const cancellation = new AbortController();
     const timer = setTimeout(() => cancellation.abort(), 120_000);

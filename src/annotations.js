@@ -13,6 +13,7 @@
 import { randomBytes } from 'node:crypto';
 import { copyFile, open, readFile, rm, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
+import { prefixEnd, stripLoneSurrogates } from './text.js';
 import { atomicWriteText, delay, isInside } from './util.js';
 
 const SCHEMA = 1;
@@ -44,11 +45,11 @@ export class AnnotationError extends Error {
   }
 }
 
-function clampText(value, max, name) {
+function clampText(value, max, name, unit) {
   if (value === undefined || value === null) return '';
   if (typeof value !== 'string') throw new AnnotationError('BAD_INPUT', `${name} must be a string`);
-  const trimmed = value.replace(/\r\n?/g, '\n').trim();
-  if (trimmed.length > max) {
+  const trimmed = stripLoneSurrogates(value).replace(/\r\n?/g, '\n').trim();
+  if (prefixEnd(trimmed, max, unit) < trimmed.length) {
     throw new AnnotationError('BAD_INPUT', `${name} is too long (max ${max} characters)`);
   }
   return trimmed;
@@ -87,6 +88,7 @@ function isSafeId(value) {
 
 export class AnnotationStore {
   constructor(config = {}) {
+    this.textUnit = config.pdfTextLimitUnit;
     this.maxItems = Math.max(1, Math.min(2000, Number(config.annotationsMaxItems) || DEFAULT_MAX_ITEMS));
     this.maxBytes = Math.max(
       16 * 1024,
@@ -186,11 +188,19 @@ export class AnnotationStore {
     try {
       const parsed = JSON.parse(raw);
       const items = Array.isArray(parsed?.items) ? parsed.items.filter((item) => item && typeof item === 'object') : [];
+      // Older stores may contain JSON escapes for unpaired halves. Clean the
+      // text before re-anchoring or listing, without rewriting on a plain read.
+      const bounded = items.slice(0, this.maxItems);
+      for (const item of bounded) {
+        for (const key of ['quote', 'comment', 'ocrText']) {
+          if (typeof item[key] === 'string') item[key] = stripLoneSurrogates(item[key]);
+        }
+      }
       return {
         schema: SCHEMA,
         mainFile: typeof parsed?.mainFile === 'string' ? parsed.mainFile : project?.mainFile,
         updatedAt: typeof parsed?.updatedAt === 'string' ? parsed.updatedAt : undefined,
-        items: items.slice(0, this.maxItems),
+        items: bounded,
         file,
       };
     } catch {
@@ -279,7 +289,7 @@ export class AnnotationStore {
   async create(project, input = {}) {
     const page = Math.round(Number(input.page));
     if (!Number.isFinite(page) || page < 1) throw new AnnotationError('BAD_INPUT', 'page must be a positive integer');
-    const quote = clampText(input.quote, MAX_QUOTE, 'quote');
+    const quote = clampText(input.quote, MAX_QUOTE, 'quote', this.textUnit);
     const image =
       typeof input.image === 'string' && IMAGE_NAME_RE.test(input.image) ? input.image : undefined;
     if (quote.length < 1 && !image) {
@@ -288,8 +298,8 @@ export class AnnotationStore {
     if (input.image !== undefined && image === undefined) {
       throw new AnnotationError('BAD_INPUT', 'image must be a server-generated .png/.jpg/.webp filename');
     }
-    const comment = clampText(input.comment, MAX_COMMENT, 'comment');
-    const ocrText = clampText(input.ocrText, MAX_QUOTE, 'ocrText');
+    const comment = clampText(input.comment, MAX_COMMENT, 'comment', this.textUnit);
+    const ocrText = clampText(input.ocrText, MAX_QUOTE, 'ocrText', this.textUnit);
     const rects = normalizeRects(input.rects);
     return this.#withLock(this.fileFor(project), async () => {
       const store = await this.read(project);
@@ -326,7 +336,9 @@ export class AnnotationStore {
     if (status !== undefined && status !== 'open' && status !== 'resolved') {
       throw new AnnotationError('BAD_INPUT', "status must be 'open' or 'resolved'");
     }
-    const comment = input.comment === undefined ? undefined : clampText(input.comment, MAX_COMMENT, 'comment');
+    const comment = input.comment === undefined
+      ? undefined
+      : clampText(input.comment, MAX_COMMENT, 'comment', this.textUnit);
     return this.#withLock(this.fileFor(project), async () => {
       const store = await this.read(project);
       const item = store.items.find((entry) => entry.id === id);

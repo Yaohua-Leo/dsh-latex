@@ -54,6 +54,7 @@ export function defaultConfig() {
     lookMaxPixels: 4_000_000,
     lookCacheKeep: 2,
     // Preview annotations.
+    pdfTextLimitUnit: 'codePoint',
     annotationsMaxItems: 200,
     annotationsMaxBytes: 262_144,
     annotationImageMaxBytes: 5_242_880,
@@ -200,6 +201,7 @@ export function normalizeConfig(raw) {
     renderTimeoutMs: integer(source.renderTimeoutMs, defaults.renderTimeoutMs, 5_000, 120_000),
     lookMaxPixels: integer(source.lookMaxPixels, defaults.lookMaxPixels, 100_000, 50_000_000),
     lookCacheKeep: integer(source.lookCacheKeep, defaults.lookCacheKeep, 1, 5),
+    pdfTextLimitUnit: source.pdfTextLimitUnit === 'utf16' ? 'utf16' : defaults.pdfTextLimitUnit,
     annotationsMaxItems: integer(source.annotationsMaxItems, defaults.annotationsMaxItems, 1, 2000),
     annotationsMaxBytes: integer(
       source.annotationsMaxBytes,
@@ -269,6 +271,7 @@ export function publicConfig(config) {
     renderDpi: config.renderDpi,
     renderEngine: config.renderEngine,
     lookMaxPixels: config.lookMaxPixels,
+    pdfTextLimitUnit: config.pdfTextLimitUnit,
     annotationsMaxItems: config.annotationsMaxItems,
     annotationsMaxBytes: config.annotationsMaxBytes,
     annotationImageMaxBytes: config.annotationImageMaxBytes,

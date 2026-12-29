@@ -54,3 +54,35 @@ test('client.js evaluates and hands the loader a factory', () => {
   assert.ok(Array.isArray(exported.inject));
   assert.equal(typeof exported.apply, 'function');
 });
+
+test('a PDF selection keeps complete math characters at the 4000-character cutoff', () => {
+  // Expose the closure only inside this VM. The shipped client needs no test exports.
+  const source = readFileSync(path.join(root, 'client.js'), 'utf8').replace(
+    'function readPageSelection(',
+    'window.readPageSelection = readPageSelection; function readPageSelection(',
+  );
+  const rect = { left: 0, top: 0, width: 100, height: 20, bottom: 20 };
+  const page = {
+    contains: () => true, querySelector: () => null, dataset: { page: '1' },
+    getBoundingClientRect: () => rect,
+  };
+  let raw;
+  const range = {
+    cloneContents: () => ({ nodeType: 3, nodeValue: raw }),
+    getBoundingClientRect: () => rect, getClientRects: () => [rect],
+  };
+  const window = {
+    __ModuleLoader__: { load: (record) => record.factory(() => fakeReact()) },
+    getSelection: () => ({ rangeCount: 1, getRangeAt: () => range }),
+    innerWidth: 800, innerHeight: 600,
+  };
+  new vm.Script(source, { filename: 'client.js' }).runInNewContext({ window });
+  const prefix = 'x'.repeat(3999);
+  raw = prefix + '𝑞!';
+  assert.equal(window.readPageSelection(page, 1).quote, prefix + '𝑞');
+  assert.equal(window.readPageSelection(page, 1, 'utf16').quote, prefix);
+  raw = '\udc00𝑎 + 𝑑\ud835';
+  assert.equal(window.readPageSelection(page, 1).quote, '𝑎 + 𝑑');
+  raw = '\udc00\ud835';
+  assert.equal(window.readPageSelection(page, 1), undefined);
+});

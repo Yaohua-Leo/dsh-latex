@@ -9,6 +9,7 @@
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { defineTool } from './tool.js';
+import { truncateText } from './text.js';
 import { errorMessage } from './util.js';
 
 const ENGINE_ENUM = ['xelatex', 'pdflatex', 'lualatex'];
@@ -98,9 +99,9 @@ function projectStatusLine(project) {
   return `${project.mainFile} | ${project.engine} | ${state} | preview v${project.previewVersion || '-'}`;
 }
 
-function oneLine(value, max = 160) {
+function oneLine(value, max, unit) {
   const text = String(value ?? '').replace(/\s+/g, ' ').trim();
-  return text.length > max ? `${text.slice(0, max)}…` : text;
+  return truncateText(text, max, unit, '…');
 }
 
 function roundBox(box) {
@@ -175,7 +176,7 @@ function formatLookResult(look) {
   return lines.join('\n');
 }
 
-function formatAnnotations(listed) {
+function formatAnnotations(listed, unit) {
   const lines = [
     `LaTeX annotations for ${listed.mainFile} (build v${listed.buildVersion || '-'})`,
     `counts: open ${listed.counts.open} | stale ${listed.counts.stale} | resolved ${listed.counts.resolved} | total ${listed.counts.total}`,
@@ -185,11 +186,11 @@ function formatAnnotations(listed) {
   ];
   const items = listed.items.slice(0, 50);
   for (const item of items) {
-    const comment = item.comment ? ` — ${oneLine(item.comment, 160)}` : '';
+    const comment = item.comment ? ` — ${oneLine(item.comment, 160, unit)}` : '';
     const image = item.image ? ' [screenshot]' : '';
-    const ocr = item.ocrText ? ` | OCR: ${oneLine(item.ocrText, 100)}` : '';
+    const ocr = item.ocrText ? ` | OCR: ${oneLine(item.ocrText, 100, unit)}` : '';
     lines.push(
-      `- ${item.id} p${item.page} [${item.status}]${image} "${oneLine(item.quote, 160)}"${comment}${ocr}`,
+      `- ${item.id} p${item.page} [${item.status}]${image} "${oneLine(item.quote, 160, unit)}"${comment}${ocr}`,
     );
   }
   if (listed.items.length > items.length) lines.push(`... ${listed.items.length - items.length} more`);
@@ -932,7 +933,7 @@ export function registerLatexTools(ctx, service, config) {
               : 'list';
           if (action === 'list') {
             const listed = await service.listAnnotations(project);
-            return formatAnnotations(listed);
+            return formatAnnotations(listed, config.pdfTextLimitUnit);
           }
           if (action === 'resolve') {
             const ids = new Set();
@@ -953,7 +954,9 @@ export function registerLatexTools(ctx, service, config) {
             }
             return toolText([
               `LaTeX annotations: resolved ${resolved.length} of ${ids.size}`,
-              ...resolved.map((item) => `- ${item.id} (page ${item.page}) ${oneLine(item.quote, 120)}`),
+              ...resolved.map((item) =>
+                `- ${item.id} (page ${item.page}) ${oneLine(item.quote, 120, config.pdfTextLimitUnit)}`,
+              ),
               ...(failed.length > 0 ? ['failed:', ...failed.map((line) => `- ${line}`)] : []),
             ]);
           }

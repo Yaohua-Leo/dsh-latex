@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeConfig } from '../src/config.js';
+import { normalizeConfig, publicConfig } from '../src/config.js';
+
+test('the PDF text limit unit reaches the preview and defaults to code points', () => {
+  assert.equal(publicConfig(normalizeConfig({})).pdfTextLimitUnit, 'codePoint');
+  assert.equal(publicConfig(normalizeConfig({ pdfTextLimitUnit: 'utf16' })).pdfTextLimitUnit, 'utf16');
+  assert.equal(normalizeConfig({ pdfTextLimitUnit: 'invalid' }).pdfTextLimitUnit, 'codePoint');
+});
 
 test('editor auto-save defaults are on and bounded', () => {
   const defaults = normalizeConfig({});

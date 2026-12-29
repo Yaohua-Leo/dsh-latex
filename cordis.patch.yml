@@ -66,6 +66,9 @@
         lookMaxPixels: 4000000
         # Keep this many build hashes of rendered pages (2 keeps "diff vs previous").
         lookCacheKeep: 2
+        # PDF selections and annotation summaries count Unicode code points.
+        # Use utf16 for the previous size budget. Both preserve complete pairs.
+        pdfTextLimitUnit: codePoint
         # Preview annotations: item count and on-disk JSON size caps.
         annotationsMaxItems: 200
         annotationsMaxBytes: 262144
