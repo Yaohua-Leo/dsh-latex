@@ -7,13 +7,13 @@ import path from 'node:path';
 import { registerLatexRoutes } from '../src/routes.js';
 import { readSourceFile, writeSourceFile } from '../src/file-io.js';
 
-let handler;
+let route;
 const ctx = {
   get(name) {
     if (name === 'webServer') {
       return {
         register(definition) {
-          handler = definition.handler;
+          route = definition;
           return () => {};
         },
       };
@@ -67,7 +67,7 @@ class Request extends EventEmitter {
   }
 }
 
-function invoke(request) {
+function invoke(request, peer) {
   return new Promise((resolve) => {
     const response = {
       status: 0,
@@ -85,7 +85,7 @@ function invoke(request) {
         resolve(this);
       },
     };
-    const started = handler(request, response);
+    const started = route.handler(request, response, peer);
     if (request.body !== undefined) {
       setImmediate(() => {
         request.emit('data', Buffer.from(request.body));
@@ -105,6 +105,50 @@ async function tempDir(t) {
   t.after(() => rm(dir, { recursive: true, force: true }));
   return dir;
 }
+
+test('DSH 0.3+ admits compile requests once through the WebServer', async (t) => {
+  const get = t.mock.method(ctx, 'get', () => {
+    throw new Error('cannot get property "connection.authentication" without inject');
+  });
+  const peer = { principal: { kind: 'owner' }, signal: new AbortController().signal };
+  const body = JSON.stringify({ action: 'compile-file', path: 'main.tex' });
+  const request = new Request('POST', '/latex/action', { 'content-type': 'application/json' }, body);
+  const response = await invoke(request, peer);
+  assert.equal(response.status, 200, response.payload);
+  assert.equal(JSON.parse(response.payload).result.status, 'success');
+  assert.equal(get.mock.callCount(), 0);
+  assert.equal(route.auth, 'required');
+});
+
+test('a revoked or non-owner WebServer peer cannot use project routes', async () => {
+  const body = JSON.stringify({ action: 'status' });
+  const request = new Request('POST', '/latex/action', { 'content-type': 'application/json' }, body);
+  for (const peer of [{ principal: { kind: 'guest' } }, {}, null]) {
+    assert.equal((await invoke(request, peer)).status, 403);
+  }
+  const revoked = { principal: { kind: 'owner' }, signal: AbortSignal.abort() };
+  assert.equal((await invoke(request, revoked)).status, 401);
+});
+
+test('legacy two-argument handlers still require Connection admission and fail closed', async (t) => {
+  const headers = { 'content-type': 'application/json', peer: 'owner' };
+  const request = new Request('POST', '/latex/action', headers, JSON.stringify({ action: 'status' }));
+  let connection;
+  t.mock.method(ctx, 'get', (name) => (name === 'connection' ? connection : undefined));
+  assert.equal((await invoke(request)).status, 503);
+  connection = { admit() { throw new Error('unavailable'); } };
+  assert.equal((await invoke(request)).status, 503);
+  for (const [admission, status] of [[{ rejection: 401 }, 401], [{ rejection: 403 }, 403], [{}, 403]]) {
+    connection = {
+      admit(input) {
+        assert.equal(input.headers, headers);
+        return admission;
+      },
+    };
+    assert.equal((await invoke(request)).status, status);
+  }
+  assert.equal((await invoke(new Request('GET', '/latex/health'))).status, 200);
+});
 
 test('file routes read, save, and report revision conflicts', async (t) => {
   const dir = await tempDir(t);

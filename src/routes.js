@@ -147,7 +147,18 @@ async function readJsonObject(req, limit = BODY_LIMIT) {
   return body;
 }
 
-function admit(ctx, req, res) {
+// DSH 0.3+ passes the authenticated peer as the handler's third argument.
+// Repeating admission here would access Connection's injected authentication
+// service from the wrong Cordis scope. Only older WebServers omit the peer.
+function admit(ctx, req, res, peer) {
+  if (peer !== undefined) {
+    // These routes read and write local files, just like owner-only Fetch routes.
+    if (peer?.principal?.kind !== 'owner' || peer.signal?.aborted) {
+      sendJson(res, peer?.signal?.aborted ? 401 : 403, { error: 'request refused' }, { connection: 'close' });
+      return false;
+    }
+    return true;
+  }
   try {
     const connection = ctx.get('connection');
     if (!connection || typeof connection.admit !== 'function') {
@@ -276,7 +287,8 @@ export function registerLatexRoutes(ctx, service, config) {
   const disposeRoutes = webServer.register({
     kind: 'prefix',
     path: '/latex',
-    async handler(req, res) {
+    auth: 'required',
+    async handler(req, res, peer) {
       const url = req.url ?? '';
       if (url.length > 8192) {
         sendJson(res, 414, { error: 'URL too long' }, { connection: 'close' });
@@ -286,8 +298,8 @@ export function registerLatexRoutes(ctx, service, config) {
       const pathname = parsed.pathname;
       const method = req.method ?? 'GET';
 
-      // Health is deliberately unauthenticated: it is loopback-only, carries no
-      // project data, and lets a human verify the plugin without a browser.
+      // Legacy Hosts allow a health probe without calling Connection. Newer
+      // WebServers already enforce the route's auth policy before dispatch.
       if (pathname === '/latex/health' && method === 'GET') {
         try {
           sendJson(res, 200, await service.health());
@@ -297,7 +309,7 @@ export function registerLatexRoutes(ctx, service, config) {
         return;
       }
 
-      if (!admit(ctx, req, res)) return;
+      if (!admit(ctx, req, res, peer)) return;
 
       try {
         if (pathname === '/latex/state' && method === 'GET') {
