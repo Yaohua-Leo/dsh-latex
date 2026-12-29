@@ -88,6 +88,47 @@ test('enforces quote, page and rect bounds', async (t) => {
   await assert.rejects(store.update(project, { id: 'nope', status: 'resolved' }), /id is invalid/);
 });
 
+test('annotation text keeps complete code points and drops lone surrogates on write and read', async (t) => {
+  const { project, store } = await setup(t);
+  const quote = 'x'.repeat(3999) + '𝑞';
+  const item = await store.create(project, {
+    page: 1,
+    quote: '\udc00' + quote,
+    comment: '𝑑\ud8351',
+    ocrText: '\ud800𝑎_n\udfff',
+  });
+  assert.equal(item.quote, quote);
+  assert.equal(item.comment, '𝑑1');
+  assert.equal(item.ocrText, '𝑎_n');
+  const file = store.fileFor(project);
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.equal(saved.items[0].quote, quote);
+  assert.equal(saved.items[0].comment, '𝑑1');
+  assert.equal(saved.items[0].ocrText, '𝑎_n');
+  await assert.rejects(store.create(project, { page: 1, quote: quote + 'a' }), /too long/);
+  await assert.rejects(store.create(project, { page: 1, quote: '\udc00 \ud835' }), /quote is required/);
+
+  // Simulate an older store containing escaped unpaired halves.
+  Object.assign(saved.items[0], { quote: '公比为 1 \ud835…', comment: '𝑞\ud800', ocrText: '\udfff𝑎' });
+  const original = JSON.stringify(saved);
+  await writeFile(file, original);
+  const [old] = (await store.list(project)).items;
+  assert.equal(await readFile(file, 'utf8'), original, 'a plain read does not rewrite the store');
+  assert.equal(old.quote, '公比为 1 …');
+  assert.equal(old.comment, '𝑞');
+  assert.equal(old.ocrText, '𝑎');
+  const edited = await store.update(project, { id: item.id, comment: '𝑑\udc00', status: 'resolved' });
+  assert.equal(edited.comment, '𝑑');
+  assert.doesNotMatch(await readFile(file, 'utf8'), /\\ud[89a-f][\da-f]{2}/i);
+});
+
+test('the optional UTF-16 budget still enforces the original annotation length limit', async (t) => {
+  const { project, store } = await setup(t, { pdfTextLimitUnit: 'utf16' });
+  const quote = '𝑞'.repeat(2000);
+  assert.equal((await store.create(project, { page: 1, quote })).quote, quote);
+  await assert.rejects(store.create(project, { page: 1, quote: quote + 'a' }), /too long/);
+});
+
 test('enforces the item limit and configurable caps', async (t) => {
   const { project, store } = await setup(t, { annotationsMaxItems: 2 });
   await store.create(project, { page: 1, quote: 'one' });

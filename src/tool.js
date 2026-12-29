@@ -10,6 +10,8 @@
  * parameter subset it actually uses into raw JSON Schema here.
  */
 
+import { stripLoneSurrogates } from './text.js';
+
 const ANNOTATIONS = new Set([
   'description',
   'title',
@@ -190,7 +192,12 @@ export function defineTool(options) {
         error.violations = violations;
         throw error;
       }
-      return options.execute(args, exec);
+      // DSH stores tool results in the conversation. Guard both text-only
+      // and image-bearing results, including messages from external tools.
+      const value = await options.execute(args, exec);
+      if (typeof value === 'string') return stripLoneSurrogates(value);
+      if (typeof value?.text === 'string') return { ...value, text: stripLoneSurrogates(value.text) };
+      return value;
     },
     ...(typeof options.isConcurrencySafe === 'function'
       ? {

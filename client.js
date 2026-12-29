@@ -1383,8 +1383,22 @@ window.__ModuleLoader__.load({
       return text;
     }
 
+    // The browser bundle is standalone. Mirror the Host's src/text.js limits,
+    // including partial characters at either end of a DOM Range.
+    function truncatePdfText(value, max, unit, suffix = '') {
+      const text = value.replace(/[\uD800-\uDFFF]/gu, '');
+      if (text.length <= max) return text;
+      let end = 0;
+      for (const char of text) {
+        max -= unit === 'utf16' ? char.length : 1;
+        if (max < 0) return text.slice(0, end) + suffix;
+        end += char.length;
+      }
+      return text;
+    }
+
     /** Read the current DOM selection when it belongs to one rendered page. */
-    function readPageSelection(pageElement, scale) {
+    function readPageSelection(pageElement, scale, unit) {
       const selection = typeof window.getSelection === 'function' ? window.getSelection() : undefined;
       if (!selection || selection.isCollapsed || selection.rangeCount === 0) return undefined;
       const range = selection.getRangeAt(0);
@@ -1394,11 +1408,12 @@ window.__ModuleLoader__.load({
         (layer ? selectionSpansText(range, layer) : '') ||
         selectionFragmentText(range) ||
         String(selection.toString() ?? '');
-      const quote = rawQuote
+      const normalized = rawQuote
         .replace(/\r\n?/g, '\n')
         .replace(/[ \t]+\n/g, '\n')
         .replace(/\n{3,}/g, '\n\n')
         .trim();
+      const quote = truncatePdfText(normalized, 4000, unit).trim();
       if (quote.length < 2) return undefined;
       const pageRect = pageElement.getBoundingClientRect();
       if (pageRect.width < 1 || pageRect.height < 1) return undefined;
@@ -1418,7 +1433,7 @@ window.__ModuleLoader__.load({
       const pointX = (last.left + last.width / 2 - pageRect.left) / scale;
       const pointY = (last.top + last.height / 2 - pageRect.top) / scale;
       return {
-        quote: quote.slice(0, 4000),
+        quote,
         page: Number(pageElement.dataset.page) || 1,
         rects,
         point: { x: Math.max(0, pointX), y: Math.max(0, pointY) },
@@ -2158,15 +2173,16 @@ window.__ModuleLoader__.load({
         setSelectionText('');
       }, [projectId, version]);
 
+      const pdfTextLimitUnit = snapshot?.config?.pdfTextLimitUnit;
       const handlePageSelection = useCallback(
         (pageElement) => {
           if (!pageElement || cropMode) return;
-          const info = readPageSelection(pageElement, scale);
+          const info = readPageSelection(pageElement, scale, pdfTextLimitUnit);
           if (!info) return;
           setSelection(info);
           setSelectionText('');
         },
-        [scale, cropMode],
+        [scale, cropMode, pdfTextLimitUnit],
       );
 
       /** Finish a marquee drag: crop the already-rendered canvas into a PNG. */
@@ -2503,9 +2519,7 @@ window.__ModuleLoader__.load({
               { className: 'dl-selpop-quote' },
               selection.imageDataUrl
                 ? h('img', { className: 'dl-selpop-image', src: selection.imageDataUrl, alt: '' })
-                : selection.quote.length > 260
-                  ? `${selection.quote.slice(0, 260)}…`
-                  : selection.quote,
+                : truncatePdfText(selection.quote, 260, pdfTextLimitUnit, '…'),
             ),
             selection.stage === 'menu'
               ? h(
@@ -2767,7 +2781,7 @@ window.__ModuleLoader__.load({
                   ? h(
                       'div',
                       { className: 'dl-anno-item-comment' },
-                      `${t('preview.ocr')}: ${item.ocrText.slice(0, 200)}`,
+                      `${t('preview.ocr')}: ${truncatePdfText(item.ocrText, 200, pdfTextLimitUnit)}`,
                     )
                   : null,
                 item.staleReason ? h('div', { className: 'dl-anno-item-comment' }, item.staleReason) : null,

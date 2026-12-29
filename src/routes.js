@@ -39,6 +39,7 @@ import { createReadStream } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { truncateText } from './text.js';
 import { errorMessage, isInside, tailText } from './util.js';
 
 const BODY_LIMIT = 64 * 1024;
@@ -474,7 +475,7 @@ export function registerLatexRoutes(ctx, service, config) {
           const source =
             body.source && typeof body.source === 'object'
               ? {
-                  file: typeof body.source.file === 'string' ? body.source.file.slice(0, 1024) : undefined,
+                  file: typeof body.source.file === 'string' ? truncateText(body.source.file, 1024, 'utf16') : undefined,
                   line: Number.isFinite(Number(body.source.line))
                     ? Math.max(1, Math.round(Number(body.source.line)))
                     : undefined,

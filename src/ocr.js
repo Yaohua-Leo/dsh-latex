@@ -12,6 +12,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { errorMessage } from './util.js';
+import { truncateText } from './text.js';
 import { runTool } from './render.js';
 
 const PROBE_TTL_MS = 60_000;
@@ -99,12 +100,12 @@ export async function ocrImage(imagePath, options = {}) {
       engine: probe.path,
     };
   }
-  const text = result.stdout
+  const normalized = result.stdout
     .replace(/\r\n?/g, '\n')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
-    .trim()
-    .slice(0, 4000);
+    .trim();
+  const text = truncateText(normalized, 4000, options.config?.pdfTextLimitUnit);
   if (text === '') return { ok: true, text: '', engine: probe.path };
   return { ok: true, text, engine: probe.path };
 }

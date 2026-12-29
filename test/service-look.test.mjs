@@ -110,6 +110,33 @@ test('askFromSelection reports missing session service and invalid ids', async (
   );
 });
 
+test('selection and screenshot prompts cannot send broken surrogate pairs to DSH', async () => {
+  const sent = [];
+  const ctx = fakeContext({
+    sessionController: {
+      async prompt(request) {
+        sent.push(request.content[0].text);
+      },
+    },
+  });
+  const service = new LatexService(ctx, normalizeConfig({ ocrEnabled: 'off' }), fakeBuilder(), {}, logger);
+  const quote = '𝑎'.repeat(4000);
+  const question = 'x'.repeat(3999) + '𝑞';
+  const input = { sessionId: 'session-test', quote: quote + '\ud835', question: '\udc00' + question + '!' };
+  await service.askFromSelection(input);
+  assert.ok(sent[0].includes('> ' + quote + '\n'));
+  const png = encodePng({ width: 1, height: 1, colorType: 6, channels: 4, rows: [[0, 0, 0, 255]] });
+  await service.askImage({ ...input, image: 'data:image/png;base64,' + png.toString('base64') });
+  assert.equal(sent.length, 2);
+  for (const text of sent) {
+    assert.ok(text.endsWith(question));
+    assert.ok(text.isWellFormed());
+  }
+  await assert.rejects(service.askFromSelection({ ...input, quote: quote + 'a' }), /too long/);
+  await assert.rejects(service.askFromSelection({ ...input, quote: '\ud835' }), /quote is required/);
+  assert.equal(sent.length, 2);
+});
+
 test('latex_look tool attaches the rendered page as an image block', async (t) => {
   const dir = await tempDir(t);
   const pngPath = path.join(dir, 'page.png');
@@ -266,6 +293,53 @@ test('latex_annotations lists and resolves through the service', async (t) => {
   const cleared = await annotations.execute({ action: 'clear' }, {});
   assert.match(cleared, /removed 1, 1 remaining/);
   dispose();
+});
+
+test('latex_annotations preserves math at the list, OCR and resolve cutoffs', async (t) => {
+  const registered = [];
+  const ctx = fakeContext({
+    tools: {
+      register(tool) {
+        registered.push(tool);
+        return () => {};
+      },
+    },
+  });
+  const item = {
+    id: 'a0123456789ab',
+    page: 1,
+    status: 'open',
+    quote: 'x'.repeat(119) + '𝑎' + 'y'.repeat(39) + '𝑞!',
+    comment: '\udc00' + 'c'.repeat(159) + '𝑑!',
+    ocrText: 'o'.repeat(99) + '𝑛!',
+  };
+  const service = {
+    ensureProject: async () => ({}),
+    listAnnotations: async () => ({
+      mainFile: 'main.tex', counts: { open: 1, stale: 0, resolved: 0, total: 1 }, items: [item],
+    }),
+    updateAnnotation: async () => item,
+  };
+  t.after(registerLatexTools(ctx, service, normalizeConfig({})));
+  const tool = registered.find((entry) => entry.name === 'latex_annotations');
+  const listed = await tool.execute({ action: 'list' }, {});
+  assert.ok(listed.includes(item.quote.slice(0, -1) + '…"'));
+  assert.ok(listed.includes('𝑑… | OCR: '));
+  assert.ok(listed.includes('𝑛…'));
+  assert.ok(tool.output.render({}, listed)[0].text.isWellFormed());
+  const resolved = await tool.execute({ action: 'resolve', id: item.id }, {});
+  assert.ok(resolved.endsWith('𝑎…'));
+  assert.ok(resolved.isWellFormed());
+
+  // A quote ending exactly at the limit must keep its final pair without an ellipsis.
+  item.quote = 'x'.repeat(159) + '𝑞';
+  assert.ok((await tool.execute({}, {})).includes(item.quote + '"'));
+  registered.length = 0;
+  t.after(registerLatexTools(ctx, service, normalizeConfig({ pdfTextLimitUnit: 'utf16' })));
+  const legacy = registered.find((entry) => entry.name === 'latex_annotations');
+  const shortened = await legacy.execute({}, {});
+  assert.ok(shortened.includes('x'.repeat(159) + '…"'));
+  assert.ok(shortened.isWellFormed());
 });
 
 test('askImage sends a text + image prompt and skips unavailable OCR', async (t) => {
